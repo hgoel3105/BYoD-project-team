@@ -2,7 +2,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Initialize cache
+/*
+ * Initializes the LRU Page Cache structure with empty slots.
+ * Connects the cache to the given B-Tree metadata handle.
+ */
 bool cache_init(PageCache* cache, BTreeMeta* btree_meta) {
     if (!cache || !btree_meta) {
         return false;
@@ -14,7 +17,6 @@ bool cache_init(PageCache* cache, BTreeMeta* btree_meta) {
     for (int i = 0; i < CACHE_SIZE; i++) {
         cache->entries[i].node = (BTreeNode*)malloc(sizeof(BTreeNode));
         if (!cache->entries[i].node) {
-            // Handle memory allocation failure
             cache_destroy(cache);
             return false;
         }
@@ -26,30 +28,37 @@ bool cache_init(PageCache* cache, BTreeMeta* btree_meta) {
     return true;
 }
 
-// Destroy cache
+/*
+ * Destroys cache, flushing any dirty entries back to disk and freeing heap memory.
+ */
 void cache_destroy(PageCache* cache) {
     if (!cache) {
         return;
     }
     
-    // Write back all dirty pages
     cache_flush_all(cache);
     
     for (int i = 0; i < CACHE_SIZE; i++) {
-        free(cache->entries[i].node);
-        cache->entries[i].node = NULL;
+        if (cache->entries[i].node) {
+            free(cache->entries[i].node);
+            cache->entries[i].node = NULL;
+        }
     }
 }
 
-// Get page from cache
+/*
+ * Retrieves a B-Tree node from RAM cache by page_id.
+ * If present (Cache Hit): updates LRU ordering and returns node pointer.
+ * If absent (Cache Miss): evicts LRU tail if full, loads node from physical disk, and caches it.
+ */
 BTreeNode* cache_get_page(PageCache* cache, uint32_t page_id) {
-    if (!cache) {
+    if (!cache || page_id == INVALID_PAGE_ID) {
         return NULL;
     }
     
+    // Check if page already exists in cache
     for (int i = 0; i < CACHE_SIZE; i++) {
         if (cache->entries[i].is_valid && cache->entries[i].page_id == page_id) {
-            // Move accessed page to head of LRU
             cache_move_to_head(cache, &cache->entries[i]);
             cache->cache_hits++;
             cache->entries[i].access_time = cache->access_counter++;
@@ -57,10 +66,10 @@ BTreeNode* cache_get_page(PageCache* cache, uint32_t page_id) {
         }
     }
     
-    // Page not in cache (cache miss)
+    // Cache miss: increment counter
     cache->cache_misses++;
     
-    // Find an empty slot or evict LRU
+    // Find an unoccupied slot
     CacheEntry* entry = NULL;
     for (int i = 0; i < CACHE_SIZE; i++) {
         if (!cache->entries[i].is_valid) {
@@ -69,38 +78,40 @@ BTreeNode* cache_get_page(PageCache* cache, uint32_t page_id) {
         }
     }
     
+    // If cache is full, evict the least recently used node (tail)
     if (!entry) {
         entry = cache_remove_tail(cache);
         if (!entry) {
             return NULL;
         }
         
-        // Write back if dirty
+        // Flush evicted node to physical disk if dirty
         if (entry->is_dirty) {
-            btree_write_node(cache->btree_meta, entry->page_id, entry->node);
+            btree_write_node_disk(cache->btree_meta, entry->page_id, entry->node);
+            entry->is_dirty = false;
         }
     }
     
-    // Load page from disk
-    if (!btree_read_node(cache->btree_meta, page_id, entry->node)) {
+    // Read requested node from physical disk into the cache frame
+    if (!btree_read_node_disk(cache->btree_meta, page_id, entry->node)) {
+        entry->is_valid = false;
         return NULL;
     }
     
-    // Setup cache entry
     entry->page_id = page_id;
     entry->is_valid = true;
     entry->is_dirty = false;
     entry->access_time = cache->access_counter++;
     
-    // Add entry to head of LRU
     cache_add_to_head(cache, entry);
-    
     return entry->node;
 }
 
-// Put page into cache
+/*
+ * Inserts or overwrites a B-Tree node in cache and marks it dirty.
+ */
 bool cache_put_page(PageCache* cache, uint32_t page_id, BTreeNode* node) {
-    if (!cache || !node) {
+    if (!cache || !node || page_id == INVALID_PAGE_ID) {
         return false;
     }
     
@@ -113,7 +124,6 @@ bool cache_put_page(PageCache* cache, uint32_t page_id, BTreeNode* node) {
     }
     
     if (!entry) {
-        // Find empty slot or evict LRU
         for (int i = 0; i < CACHE_SIZE; i++) {
             if (!cache->entries[i].is_valid) {
                 entry = &cache->entries[i];
@@ -126,28 +136,25 @@ bool cache_put_page(PageCache* cache, uint32_t page_id, BTreeNode* node) {
             if (!entry) {
                 return false;
             }
-            
-            // Write back if dirty
             if (entry->is_dirty) {
-                btree_write_node(cache->btree_meta, entry->page_id, entry->node);
+                btree_write_node_disk(cache->btree_meta, entry->page_id, entry->node);
             }
         }
     }
     
-    // Copy node to cache entry
     memcpy(entry->node, node, sizeof(BTreeNode));
     entry->page_id = page_id;
     entry->is_valid = true;
     entry->is_dirty = true;
     entry->access_time = cache->access_counter++;
     
-    // Add or move entry to head of LRU
     cache_add_to_head(cache, entry);
-    
     return true;
 }
 
-// Flush a page to disk
+/*
+ * Flushes a specific page to physical disk if dirty.
+ */
 bool cache_flush_page(PageCache* cache, uint32_t page_id) {
     if (!cache) {
         return false;
@@ -156,7 +163,7 @@ bool cache_flush_page(PageCache* cache, uint32_t page_id) {
     for (int i = 0; i < CACHE_SIZE; i++) {
         if (cache->entries[i].is_valid && cache->entries[i].page_id == page_id) {
             if (cache->entries[i].is_dirty) {
-                if (!btree_write_node(cache->btree_meta, page_id, cache->entries[i].node)) {
+                if (!btree_write_node_disk(cache->btree_meta, page_id, cache->entries[i].node)) {
                     return false;
                 }
                 cache->entries[i].is_dirty = false;
@@ -167,7 +174,9 @@ bool cache_flush_page(PageCache* cache, uint32_t page_id) {
     return false;
 }
 
-// Flush all dirty pages to disk
+/*
+ * Flushes all dirty cached pages to physical disk.
+ */
 bool cache_flush_all(PageCache* cache) {
     if (!cache) {
         return false;
@@ -175,7 +184,7 @@ bool cache_flush_all(PageCache* cache) {
     
     for (int i = 0; i < CACHE_SIZE; i++) {
         if (cache->entries[i].is_valid && cache->entries[i].is_dirty) {
-            if (!btree_write_node(cache->btree_meta, cache->entries[i].page_id, cache->entries[i].node)) {
+            if (!btree_write_node_disk(cache->btree_meta, cache->entries[i].page_id, cache->entries[i].node)) {
                 return false;
             }
             cache->entries[i].is_dirty = false;
@@ -184,12 +193,13 @@ bool cache_flush_all(PageCache* cache) {
     return true;
 }
 
-// Mark a page as dirty
+/*
+ * Marks a cached page as modified (dirty).
+ */
 void cache_mark_dirty(PageCache* cache, uint32_t page_id) {
     if (!cache) {
         return;
     }
-    
     for (int i = 0; i < CACHE_SIZE; i++) {
         if (cache->entries[i].is_valid && cache->entries[i].page_id == page_id) {
             cache->entries[i].is_dirty = true;
@@ -198,17 +208,14 @@ void cache_mark_dirty(PageCache* cache, uint32_t page_id) {
     }
 }
 
-// Move entry to head of LRU
+/*
+ * Moves an entry to the most recently used position (LRU head).
+ */
 void cache_move_to_head(PageCache* cache, CacheEntry* entry) {
-    if (!cache || !entry) {
+    if (!cache || !entry || entry == cache->lru_head) {
         return;
     }
     
-    if (entry == cache->lru_head) {
-        return;  // Already at head
-    }
-
-    // Remove entry from its current position
     if (entry->prev) {
         entry->prev->next = entry->next;
     }
@@ -218,8 +225,7 @@ void cache_move_to_head(PageCache* cache, CacheEntry* entry) {
     if (entry == cache->lru_tail) {
         cache->lru_tail = entry->prev;
     }
-
-    // Attach entry at head
+    
     entry->prev = NULL;
     entry->next = cache->lru_head;
     if (cache->lru_head) {
@@ -231,52 +237,49 @@ void cache_move_to_head(PageCache* cache, CacheEntry* entry) {
     }
 }
 
-// Remove tail (LRU) from cache
+/*
+ * Removes and returns the least recently used entry (LRU tail).
+ */
 CacheEntry* cache_remove_tail(PageCache* cache) {
     if (!cache || !cache->lru_tail) {
         return NULL;
     }
     
     CacheEntry* entry = cache->lru_tail;
-
-    // Move tail
     if (entry->prev) {
         entry->prev->next = NULL;
     }
     cache->lru_tail = entry->prev;
-
     if (!cache->lru_tail) {
         cache->lru_head = NULL;
     }
-
     return entry;
 }
 
-// Add entry to head of LRU
+/*
+ * Inserts a new entry at the most recently used position (LRU head).
+ */
 void cache_add_to_head(PageCache* cache, CacheEntry* entry) {
     if (!cache || !entry) {
         return;
     }
-
     entry->prev = NULL;
     entry->next = cache->lru_head;
-
     if (cache->lru_head) {
         cache->lru_head->prev = entry;
     }
-
     cache->lru_head = entry;
-
     if (!cache->lru_tail) {
         cache->lru_tail = entry;
     }
 }
 
-// Print cache statistics
+/*
+ * Prints cache statistics to stdout.
+ */
 void cache_print_stats(PageCache* cache) {
     if (!cache) {
         return;
     }
-    
-    printf("Cache hits: %u, Cache misses: %u\n", cache->cache_hits, cache->cache_misses);
+    printf("B-Tree Cache Statistics -> Hits: %u | Misses: %u\n", cache->cache_hits, cache->cache_misses);
 }
