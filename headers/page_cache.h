@@ -12,7 +12,7 @@
  * Evicts the least recently used (LRU tail) node when cache capacity is reached.
  */
 
-#define CACHE_SIZE 32  // Number of 4KB nodes buffered in RAM
+#define CACHE_SIZE 4096  // Number of 4KB nodes buffered in RAM (16 MB Cache)
 #define INVALID_PAGE_ID 0xFFFFFFFF
 
 typedef struct CacheEntry {

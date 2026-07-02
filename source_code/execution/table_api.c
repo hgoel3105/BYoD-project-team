@@ -8,6 +8,21 @@
  * If all slots across existing pages are occupied, allocates a new page.
  */
 static bool find_empty_slot(Table* table, Page** out_page, int* out_page_num, int* out_slot_num) {
+    if (table->num_pages > 0) {
+        int last_idx = table->num_pages - 1;
+        Page* page = table_get_page(table, last_idx);
+        if (page && page->num_rows < ROWS_PER_PAGE) {
+            for (int s = 0; s < ROWS_PER_PAGE; s++) {
+                if (!bitmap_test_bit(page->bitmap, s)) {
+                    *out_page = page;
+                    *out_page_num = last_idx;
+                    *out_slot_num = s;
+                    return true;
+                }
+            }
+        }
+    }
+    
     for (int i = 0; i < table->num_pages; i++) {
         Page* page = table_get_page(table, i);
         if (!page) {

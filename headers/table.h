@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <stdbool.h>
 
-#define MAX_TABLE_PAGES 1000
+#define MAX_TABLE_PAGES 25000
 
 /*
  * Table Engine Structure
