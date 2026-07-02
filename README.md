@@ -1,55 +1,39 @@
-# Row Store Database Engine
+# BYoD: Custom Relational Database Storage Engine
 
-A simple in-memory table-based database engine implemented in C, supporting basic operations such as insert, delete, scan, and print. This project demonstrates fundamental database concepts and provides a minimal row-store architecture.
+BYoD is a custom, ACID-compliant relational database storage engine built from scratch in C/C++. It implements fixed-size slotted page storage, B-Tree primary indexing, LRU buffer caching, and write-ahead logging with crash recovery.
 
-## Features
-- **Insert**: Add new rows to the table.
-- **Delete**: Remove rows from the table based on criteria.
-- **Scan**: Iterate and retrieve rows from the table.
-- **Print**: Display the contents of the table in a readable format.
+## Architecture Overview
 
-## Directory Structure
+The engine operates across four primary subsystems to balance low-latency execution with strict durability guarantees:
+
+- **Slotted Page Storage Layer (`source_code/storage`)**: Manages physical disk I/O using fixed 4KB page structures. Each page utilizes a bitmap header to track up to 68 slotted records, maintaining high storage density and deterministic access patterns.
+- **B-Tree Primary Index (`source_code/index`)**: Implements a disk-backed B-Tree data structure for primary key lookups (`O(log N)` complexity) and ordered range scans. Handles node splitting, underflow redistribution, and structural merging during deletions.
+- **LRU Buffer Pool (`source_code/buffer`)**: A 128KB in-memory page cache (32 frames of 4KB) that buffers frequently accessed B-Tree nodes. Employs a Least Recently Used (LRU) replacement policy to minimize physical disk I/O under memory pressure.
+- **Write-Ahead Logging & Checkpointing (`source_code/recovery`)**: Guarantees atomicity and durability through physical delta logging (`WALRecordHeader` + dynamic binary payload) verified via 32-bit FNV-1a checksums. A 4-phase checkpointing architecture forces kernel disk synchronization (`_commit`/`fsync`) and periodically truncates the log file to reclaim disk space and maintain low storage amplification.
+
+## Build & Run
+
+### Prerequisites
+- Windows OS with MinGW/GCC toolchain installed (`mingw32-make` and `gcc`).
+
+### Building the Engine
+Open a terminal in the project root directory and run:
+
+```powershell
+mingw32-make clean
+mingw32-make
 ```
-assignment_2/BYoD-project-team/
-├── delete.c / delete.h      # Delete operation implementation
-├── insert.c / insert.h      # Insert operation implementation
-├── scan.c / scan.h          # Scan operation implementation
-├── print_table.c / print_table.h # Print operation implementation
-├── main.c                   # Entry point and CLI
-├── page.h                   # Page structure definition
-├── row.h                    # Row structure definition
-├── table.h                  # Table structure definition
-├── Makefile                 # Build instructions
-├── README.md                # Project documentation
+
+### Running the Benchmarking Suite
+To execute the automated performance, durability, and stress testing suite:
+
+```powershell
+.\benchmark.exe
 ```
 
-## Prerequisites
-- GCC or any compatible C compiler
-- Make (for building the project)
+### Running the Interactive CLI
+To launch the interactive command-line interface for manual record manipulation:
 
-## Build Instructions
-1. Open a terminal and navigate to the `assignment_2/BYoD-project-team/` directory.
-2. Run the following command to build the project:
-   
-   ```sh
-   make
-   ```
-
-   This will compile all source files and generate the executable as specified in the `Makefile`.
-
-## Usage
-After building, run the executable as follows:
-
-```sh
+```powershell
 .\row_store.exe
 ```
-
-Follow the on-screen prompts to perform insert, delete, scan, and print operations on the in-memory table.
-
-## File Descriptions
-- **main.c**: Handles user interaction and calls the appropriate database operations.
-- **insert.c/h**: Functions for inserting rows into the table.
-- **delete.c/h**: Functions for deleting rows from the table.
-- **scan.c/h**: Functions for scanning and retrieving rows.
-- **print_table.c/h**: Functions for printing the table contents.
-- **row.h, page.h, table.h**: Data structure definitions for rows, pages, and tables.

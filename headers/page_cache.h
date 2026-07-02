@@ -6,10 +6,15 @@
 #include <stdio.h>
 #include "btree.h"
 
-#define CACHE_SIZE 32  // Number of pages to cache in memory
+/*
+ * LRU Page Cache Architecture
+ * Buffers frequently accessed B-Tree nodes in RAM using a doubly-linked list.
+ * Evicts the least recently used (LRU tail) node when cache capacity is reached.
+ */
+
+#define CACHE_SIZE 32  // Number of 4KB nodes buffered in RAM
 #define INVALID_PAGE_ID 0xFFFFFFFF
 
-// Cache entry structure
 typedef struct CacheEntry {
     uint32_t page_id;
     BTreeNode* node;
@@ -20,34 +25,35 @@ typedef struct CacheEntry {
     struct CacheEntry* prev;
 } CacheEntry;
 
-// Page cache structure
-typedef struct {
+typedef struct PageCache {
     CacheEntry entries[CACHE_SIZE];
     CacheEntry* lru_head;  // Most recently used
     CacheEntry* lru_tail;  // Least recently used
     uint32_t access_counter;
     BTreeMeta* btree_meta;
     
-    // Statistics
+    // Performance statistics
     uint32_t cache_hits;
     uint32_t cache_misses;
 } PageCache;
 
-// Cache operations
+// Cache initialization & cleanup
 bool cache_init(PageCache* cache, BTreeMeta* btree_meta);
 void cache_destroy(PageCache* cache);
+
+// Cache read/write operations
 BTreeNode* cache_get_page(PageCache* cache, uint32_t page_id);
 bool cache_put_page(PageCache* cache, uint32_t page_id, BTreeNode* node);
 bool cache_flush_page(PageCache* cache, uint32_t page_id);
 bool cache_flush_all(PageCache* cache);
 void cache_mark_dirty(PageCache* cache, uint32_t page_id);
 
-// LRU operations
+// LRU list management
 void cache_move_to_head(PageCache* cache, CacheEntry* entry);
 CacheEntry* cache_remove_tail(PageCache* cache);
 void cache_add_to_head(PageCache* cache, CacheEntry* entry);
 
-// Cache statistics
+// Statistics reporting
 void cache_print_stats(PageCache* cache);
 
-#endif
+#endif // PAGE_CACHE_H
